@@ -4,7 +4,7 @@
   "unit": "count",
   "cadence": "monthly",
   "source": "redfin",
-  "lastUpdated": "2026-08-05T15:55:14.876Z",
+  "lastUpdated": "2026-09-05T21:06:47.763Z",
   "aggregation": "in-repo county sum",
   "contributingFips": [
     "11001",

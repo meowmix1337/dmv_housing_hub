@@ -1,44 +1,44 @@
 {
-  "generatedAt": "2026-08-05T15:55:14Z",
+  "generatedAt": "2026-09-05T21:06:47Z",
   "sources": [
     {
       "name": "fred",
-      "lastUpdated": "2026-08-05T15:55:13.819058073Z",
+      "lastUpdated": "2026-09-05T21:06:47.141056281Z",
       "cadence": "monthly",
       "status": "ok",
       "lastVerified": "2026-05-10"
     },
     {
       "name": "census",
-      "lastUpdated": "2026-08-05T15:54:17.859148375Z",
+      "lastUpdated": "2026-09-05T21:05:51.098613277Z",
       "cadence": "annual",
       "status": "ok",
       "lastVerified": "2026-05-10"
     },
     {
       "name": "bls",
-      "lastUpdated": "2026-08-05T15:54:16.905402661Z",
+      "lastUpdated": "2026-09-05T21:05:49.56601424Z",
       "cadence": "monthly",
       "status": "ok",
       "lastVerified": "2026-05-10"
     },
     {
       "name": "zillow",
-      "lastUpdated": "2026-08-05T15:54:20.640558811Z",
+      "lastUpdated": "2026-09-05T21:05:51.548686764Z",
       "cadence": "monthly",
       "status": "ok",
       "lastVerified": "2026-05-10"
     },
     {
       "name": "redfin",
-      "lastUpdated": "2026-08-05T15:54:23.698787048Z",
+      "lastUpdated": "2026-09-05T21:05:54.122651531Z",
       "cadence": "weekly",
       "status": "ok",
       "lastVerified": "2026-05-10"
     },
     {
       "name": "qcew",
-      "lastUpdated": "2026-08-05T15:54:54.3314489Z",
+      "lastUpdated": "2026-09-05T21:06:47.031623229Z",
       "cadence": "quarterly",
       "status": "ok",
       "lastVerified": "2026-05-10"
