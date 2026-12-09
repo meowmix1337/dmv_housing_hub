@@ -13,7 +13,7 @@ Interactive informational dashboard for the Washington, D.C. / Maryland / Virgin
 ## Quick start (local dev)
 
 ```bash
-# Prereqs: Node 24 (pinned via .nvmrc / package.json engines), npm 10+
+# Prereqs: Node 24.24.0 (pinned via .nvmrc / package.json engines), npm 10+
 nvm use                 # picks up .nvmrc
 npm install             # installs all workspaces
 

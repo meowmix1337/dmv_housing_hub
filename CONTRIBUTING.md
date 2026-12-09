@@ -8,7 +8,7 @@ If you're Claude Code: **read `CLAUDE.md` first**, then this file, then start at
 
 ## Prerequisites (one-time, ~10 minutes)
 
-1. Install Node 20 (use nvm: `nvm install 20 && nvm use`).
+1. Install Node 24.24.0 (use nvm: `nvm install && nvm use` reads `.nvmrc`).
 2. Get free API keys (all instant email signup):
    - FRED: https://fred.stlouisfed.org/docs/api/api_key.html
    - Census: https://api.census.gov/data/key_signup.html
