@@ -190,6 +190,7 @@ URLs are documented at https://www.zillow.com/research/data/ but Zillow notes pa
 - **Auth**: None
 - **Cadence**: weekly — the ingester reports `CadenceWeekly` (`redfin.go` `Cadence()`, `transform.CadenceFor("redfin")`), which drives manifest freshness. The county files we read hold monthly periods only and were last republished 2026-12-12 (`LAST UPDATED` column carries the publish date).
 - **Format**: plain CSV (not gzipped), every header and string cell double-quoted, missing values `NA`
+- **Override**: `REDFIN_BASE_URL` replaces the `redfin_data_center/` prefix (file paths below are appended to it). In CI it comes from the GitHub Actions variable `REDFIN_BASE_URL`; unset = the default in `redfin.go`. If Redfin moves the prefix again, set the variable and re-run Ingest. A change to file names, columns or format still needs a code change.
 
 ### Files we ingest
 

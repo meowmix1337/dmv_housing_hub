@@ -183,7 +183,7 @@ Wire both into `build-county-pages.ts` so they populate `current.affordabilityIn
 ## Step 12 — Wire GitHub Actions (step 12)
 
 1. Push to GitHub (public repo for unlimited Actions minutes).
-2. Create a `production` environment (Settings → Environments → New environment) and add secrets there: `FRED_API_KEY`, `CENSUS_API_KEY`, `BLS_API_KEY`. The `ingest.yml` job declares `environment: production` so it can read them.
+2. Create a `production` environment (Settings → Environments → New environment) and add secrets there: `FRED_API_KEY`, `CENSUS_API_KEY`, `BLS_API_KEY`. The `ingest.yml` job declares `environment: production` so it can read them. Optionally add an Actions variable `REDFIN_BASE_URL` (repo or `production` environment) to point the Redfin ingest at a moved data prefix without a code change.
 3. Manually trigger `ingest.yml` via Actions tab → workflow_dispatch.
 4. Verify it commits valid JSON to `web/public/data/`.
 

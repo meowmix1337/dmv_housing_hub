@@ -215,7 +215,7 @@ func TestFetchAgainstFakeServer(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	src := New(httpclient.New(httpclient.Options{Timeout: 5 * time.Second}))
+	src := mustNew(t, httpclient.New(httpclient.Options{Timeout: 5 * time.Second}))
 	src.SetBaseURL(srv.URL + "/")
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -243,7 +243,7 @@ func TestFetchFailsOnMissingFile(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	src := New(httpclient.New(httpclient.Options{Timeout: 5 * time.Second, MaxRetries: 1}))
+	src := mustNew(t, httpclient.New(httpclient.Options{Timeout: 5 * time.Second, MaxRetries: 1}))
 	src.SetBaseURL(srv.URL + "/")
 	src.retryDelay = time.Millisecond
 	if _, err := src.Fetch(context.Background()); err == nil {
@@ -350,7 +350,7 @@ func TestFetchRetriesTruncatedBody(t *testing.T) {
 			defer srv.Close()
 
 			var logBuf bytes.Buffer
-			src := New(httpclient.New(httpclient.Options{Timeout: 5 * time.Second}))
+			src := mustNew(t, httpclient.New(httpclient.Options{Timeout: 5 * time.Second}))
 			src.SetBaseURL(srv.URL + "/")
 			src.SetLogger(slog.New(slog.NewTextHandler(&logBuf, nil)))
 			src.retryDelay = time.Millisecond
@@ -383,7 +383,7 @@ func TestFetchGivesUpAfterMaxAttempts(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	src := New(httpclient.New(httpclient.Options{Timeout: 5 * time.Second}))
+	src := mustNew(t, httpclient.New(httpclient.Options{Timeout: 5 * time.Second}))
 	src.SetBaseURL(srv.URL + "/")
 	src.retryDelay = time.Millisecond
 	if _, err := src.Fetch(context.Background()); err == nil {
@@ -402,7 +402,7 @@ func TestFetchDoesNotRetryMalformedCSV(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	src := New(httpclient.New(httpclient.Options{Timeout: 5 * time.Second}))
+	src := mustNew(t, httpclient.New(httpclient.Options{Timeout: 5 * time.Second}))
 	src.SetBaseURL(srv.URL + "/")
 	src.retryDelay = time.Millisecond
 	if _, err := src.Fetch(context.Background()); err == nil {
@@ -410,5 +410,66 @@ func TestFetchDoesNotRetryMalformedCSV(t *testing.T) {
 	}
 	if n := hits.get("/housing_market/monthly/all_counties.csv"); n != 1 {
 		t.Errorf("requests: got %d want 1 (schema errors are not retried)", n)
+	}
+}
+
+func mustNew(t *testing.T, c *httpclient.Client) *Source {
+	t.Helper()
+	src, err := New(c)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	return src
+}
+
+func TestNewBaseURLFromEnv(t *testing.T) {
+	cases := []struct {
+		name, env, want string
+		wantErr         bool
+	}{
+		{"unset uses default", "", defaultBaseURL, false},
+		{"blank uses default", "   ", defaultBaseURL, false},
+		{"override kept", "https://example.com/data/", "https://example.com/data/", false},
+		{"trailing slash added", "https://example.com/data", "https://example.com/data/", false},
+		{"whitespace trimmed", " https://example.com/x/ ", "https://example.com/x/", false},
+		{"relative rejected", "redfin_data_center/", "", true},
+		{"scheme rejected", "ftp://example.com/", "", true},
+		{"no host rejected", "https:///path/", "", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv(BaseURLEnv, tc.env)
+			src, err := New(httpclient.New(httpclient.Options{}))
+			if tc.wantErr {
+				if err == nil || !strings.Contains(err.Error(), BaseURLEnv) {
+					t.Fatalf("err = %v, want error naming %s", err, BaseURLEnv)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("New: %v", err)
+			}
+			if got := src.BaseURL(); got != tc.want {
+				t.Fatalf("BaseURL() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestFetchUsesEnvBaseURL(t *testing.T) {
+	var paths []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+
+	t.Setenv(BaseURLEnv, srv.URL+"/moved/prefix")
+	src := mustNew(t, httpclient.New(httpclient.Options{Timeout: 5 * time.Second, MaxRetries: 1}))
+	if _, err := src.Fetch(context.Background()); err == nil {
+		t.Fatal("Fetch: want error from 404")
+	}
+	if len(paths) == 0 || paths[0] != "/moved/prefix/"+Files[0].Path {
+		t.Fatalf("requested %v, want first path /moved/prefix/%s", paths, Files[0].Path)
 	}
 }

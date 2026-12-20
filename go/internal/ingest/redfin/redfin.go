@@ -7,6 +7,9 @@
 //   - property_types/monthly/all_counties.csv — per-property-type breakdown
 //   - price_drops/monthly/all_counties.csv    — price-drop share (all residential)
 //
+// The prefix defaults to defaultBaseURL; set REDFIN_BASE_URL to point at a
+// new location without a code change (see BaseURLEnv).
+//
 // Columns are resolved by header name. Percent columns ("(%)") are divided
 // by 100 so downstream values keep the legacy fraction scale (0.985, not 98.5).
 package redfin
@@ -22,6 +25,8 @@ import (
 	"log/slog"
 	"math"
 	"net/http"
+	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -143,9 +148,42 @@ type Source struct {
 	retryDelay time.Duration // base backoff between file attempts; tests shrink it
 }
 
-func New(client *httpclient.Client) *Source {
-	return &Source{client: client, logger: pkglog.Default(), baseURL: defaultBaseURL, retryDelay: defaultRetryDelay}
+// BaseURLEnv names the environment variable that overrides defaultBaseURL.
+// The Ingest workflow fills it from the GitHub Actions variable of the same
+// name, so a moved prefix is fixed by editing the variable and re-running.
+const BaseURLEnv = "REDFIN_BASE_URL"
+
+// New builds a Source whose base URL comes from REDFIN_BASE_URL when set,
+// else defaultBaseURL. An invalid override is an error rather than a silent
+// fallback, so a typo in the variable fails the run visibly.
+func New(client *httpclient.Client) (*Source, error) {
+	base, err := resolveBaseURL(os.Getenv(BaseURLEnv))
+	if err != nil {
+		return nil, err
+	}
+	return &Source{client: client, logger: pkglog.Default(), baseURL: base, retryDelay: defaultRetryDelay}, nil
 }
+
+// resolveBaseURL returns defaultBaseURL for an empty (or blank) value;
+// otherwise it requires an absolute http(s) URL and appends a trailing "/"
+// so file paths join onto it.
+func resolveBaseURL(v string) (string, error) {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return defaultBaseURL, nil
+	}
+	u, err := url.Parse(v)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return "", fmt.Errorf("%s=%q: want an absolute http(s) URL", BaseURLEnv, v)
+	}
+	if !strings.HasSuffix(v, "/") {
+		v += "/"
+	}
+	return v, nil
+}
+
+// BaseURL reports the prefix files are fetched from.
+func (s *Source) BaseURL() string { return s.baseURL }
 
 // SetBaseURL overrides the redfin_data_center/ prefix (tests). Must end in "/".
 func (s *Source) SetBaseURL(u string) { s.baseURL = u }
@@ -163,6 +201,7 @@ func (s *Source) SetLogger(l *slog.Logger) {
 
 func (s *Source) Fetch(ctx context.Context) ([]types.Observation, error) {
 	fipsIndex := BuildFipsIndex()
+	s.logger.Info("redfin: base url", "base_url", s.baseURL, "default", s.baseURL == defaultBaseURL)
 	var out []types.Observation
 	for _, f := range Files {
 		obs, err := s.fetchFile(ctx, f, fipsIndex)

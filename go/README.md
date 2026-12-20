@@ -16,6 +16,9 @@ cutover log.
   - `FRED_API_KEY` — free at https://fred.stlouisfed.org/docs/api/api_key.html
   - `CENSUS_API_KEY` — free at https://api.census.gov/data/key_signup.html
   - `BLS_API_KEY` — free at https://data.bls.gov/registrationEngine/
+- **Optional** `REDFIN_BASE_URL` — overrides the Redfin `redfin_data_center/`
+  prefix (absolute http(s) URL; trailing `/` added if missing). Unset uses
+  the default in `internal/ingest/redfin`.
 
 Commands in `go/cmd/*/main.go` load the `.env` file at repo root via
 `godotenv.Load("../.env", ".env")`, so running from the `go/` directory
