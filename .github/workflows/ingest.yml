@@ -39,6 +39,11 @@ jobs:
           FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
           CENSUS_API_KEY: ${{ secrets.CENSUS_API_KEY }}
           BLS_API_KEY: ${{ secrets.BLS_API_KEY }}
+          # Optional Actions variable (Settings → Secrets and variables →
+          # Actions → Variables). Unset or empty = the default in
+          # go/internal/ingest/redfin. Set it when Redfin moves its data
+          # prefix, then re-run this workflow.
+          REDFIN_BASE_URL: ${{ vars.REDFIN_BASE_URL }}
 
       - name: Transform → per-county JSON
         run: go run ./cmd/transform

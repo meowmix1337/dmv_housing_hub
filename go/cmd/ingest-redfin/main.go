@@ -23,7 +23,11 @@ func main() {
 	defer cancel()
 
 	client := httpclient.New(httpclient.Options{Timeout: 300 * time.Second, MaxRetries: 3})
-	src := redfin.New(client)
+	src, err := redfin.New(client)
+	if err != nil {
+		logger.Error("ingest:config", "source", "redfin", "err", err)
+		os.Exit(1)
+	}
 
 	startedAt := time.Now().UTC()
 	logger.Info("ingest:start", "source", src.Name(), "cadence", src.Cadence())

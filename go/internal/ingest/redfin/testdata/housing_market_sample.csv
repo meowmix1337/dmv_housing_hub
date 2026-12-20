@@ -1,0 +1,10 @@
+"LAST UPDATED","FREQUENCY","PERIOD BEGIN","PERIOD END","REGION ID","REGION TYPE","REGION NAME","IS SEASONALLY ADJUSTED","METRO","HOMES SOLD","HOMES SOLD MOM (%)","MEDIAN SALE PRICE NSA ($)","MEDIAN SALE PRICE NSA MOM (%)","MEDIAN DAYS ON MARKET (DAYS)","AVERAGE SALE TO LIST RATIO (%)","SHARE SOLD ABOVE ORIGINAL LIST (%)","NEW LISTINGS","ACTIVE LISTINGS","INVENTORY","MEDIAN NEW LISTING PRICE ($)","MEDIAN SALE PRICE PER SQ.FT. ($)","MONTHS OF SUPPLY","SHARE SOLD ABOVE LIST (%)"
+"2026-12-03","Monthly","2026-11-01","2026-11-30",436,"County","District of Columbia, DC",false,"Washington-Arlington-Alexandria, DC-VA-MD-WV metro area",350,NA,675000,NA,42,98.5,15.2,500,700,600,699900,555.5,1.7,18
+"2026-12-03","Monthly","2026-11-01","2026-11-30",1,"County","Baltimore City County, MD",false,"Baltimore, MD metro area",200,NA,200000,NA,60,97,9,350,600,500,220000,150,2.5,10
+"2026-12-03","Monthly","2026-11-01","2026-11-30",2,"County","Howard County, MD",false,"Baltimore, MD metro area",60,NA,450000,NA,21,99.5,28,80,110,90,465000,NA,NA,30
+"2026-12-03","Monthly","2026-11-01","2026-11-30",3,"County","Alexandria, VA",false,"Washington-Arlington-Alexandria, DC-VA-MD-WV metro area",45,NA,380000,NA,30,99,19,70,100,90,395000,410,2,20
+"2026-12-03","Monthly","2026-11-01","2026-11-30",4,"County","Frederick County, VA",false,"Winchester, VA metro area",75,NA,375000,NA,28,99.5,24,100,150,130,389000,200,1.7,25
+"2026-12-03","Monthly","2026-11-01","2026-11-30",5,"County","Los Angeles County, CA",false,"Los Angeles, CA metro area",1500,NA,850000,NA,30,98,22,2400,3500,3000,899000,600,2,25
+"2026-12-03","Monthly","2026-11-01","2026-11-30",6,"County","Bigsby County, MD",false,"",30,NA,300000,NA,35,99,17,40,60,50,310000,175,1.7,18
+"2026-12-03","Weekly","2026-11-01","2026-11-30",436,"County","District of Columbia, DC",false,"Washington-Arlington-Alexandria, DC-VA-MD-WV metro area",80,NA,680000,NA,40,98.5,15,125,700,600,710000,560,7.5,18
+"2026-12-03","Monthly","2026-11-01","2026-11-30",436,"Metro","District of Columbia, DC",false,"Washington-Arlington-Alexandria, DC-VA-MD-WV metro area",5000,NA,600000,NA,35,99,19,8000,11000,10000,625000,320,2,20

@@ -188,29 +188,46 @@ URLs are documented at https://www.zillow.com/research/data/ but Zillow notes pa
 
 - **Base URL**: `https://www.redfin.com/news/data-center/`
 - **Auth**: None
-- **Cadence**: weekly (updated Wednesdays for prior week) and monthly (third Friday)
-- **Format**: TSV gzipped
+- **Cadence**: weekly — the ingester reports `CadenceWeekly` (`redfin.go` `Cadence()`, `transform.CadenceFor("redfin")`), which drives manifest freshness. The county files we read hold monthly periods only and were last republished 2026-12-12 (`LAST UPDATED` column carries the publish date).
+- **Format**: plain CSV (not gzipped), every header and string cell double-quoted, missing values `NA`
+- **Override**: `REDFIN_BASE_URL` replaces the `redfin_data_center/` prefix (file paths below are appended to it). In CI it comes from the GitHub Actions variable `REDFIN_BASE_URL`; unset = the default in `redfin.go`. If Redfin moves the prefix again, set the variable and re-run Ingest. A change to file names, columns or format still needs a code change.
 
 ### Files we ingest
 
-URLs visible on the Data Center page; right-click "Download" link to get static URL. Pattern:
+Moved in late 2026 from `redfin_market_tracker/*.tsv000.gz` (now 403) to `redfin_data_center/`. File manifest: `https://redfin-public-data.s3.us-west-2.amazonaws.com/redfin_data_center/index.json`.
 
 ```
-https://redfin-public-data.s3.us-west-2.amazonaws.com/redfin_market_tracker/county_market_tracker.tsv000.gz
-https://redfin-public-data.s3.us-west-2.amazonaws.com/redfin_market_tracker/zip_code_market_tracker.tsv000.gz
+https://redfin-public-data.s3.us-west-2.amazonaws.com/redfin_data_center/housing_market/monthly/all_counties.csv   # ~227 MB, all residential
+https://redfin-public-data.s3.us-west-2.amazonaws.com/redfin_data_center/property_types/monthly/all_counties.csv   # ~561 MB, per property type
+https://redfin-public-data.s3.us-west-2.amazonaws.com/redfin_data_center/price_drops/monthly/all_counties.csv      # ~87 MB, all residential
 ```
 
-### Columns of interest
+### Column mapping (legacy → current)
 
-`period_begin`, `period_end`, `period_duration`, `region_type`, `region_type_id`, `table_id`, `is_seasonally_adjusted`, `region`, `city`, `state`, `state_code`, `property_type`, `property_type_id`, `median_sale_price`, `median_list_price`, `median_ppsf`, `median_list_ppsf`, `homes_sold`, `pending_sales`, `new_listings`, `inventory`, `months_of_supply`, `median_dom`, `avg_sale_to_list`, `sold_above_list`, `price_drops`, `off_market_in_two_weeks`
+| Metric | Legacy column | Current column | File |
+|---|---|---|---|
+| `median_sale_price` | `MEDIAN_SALE_PRICE` | `MEDIAN SALE PRICE NSA ($)` | housing_market, property_types |
+| `median_list_price` | `MEDIAN_LIST_PRICE` | `MEDIAN NEW LISTING PRICE ($)` | housing_market, property_types |
+| `median_price_per_sqft` | `MEDIAN_PPSF` | `MEDIAN SALE PRICE PER SQ.FT. ($)` | housing_market, property_types |
+| `homes_sold` | `HOMES_SOLD` | `HOMES SOLD` | housing_market, property_types |
+| `new_listings` | `NEW_LISTINGS` | `NEW LISTINGS` | housing_market, property_types |
+| `active_listings` | `INVENTORY` | `INVENTORY` (not `ACTIVE LISTINGS`) | housing_market, property_types |
+| `months_supply` | `MONTHS_OF_SUPPLY` | `MONTHS OF SUPPLY` | housing_market, property_types |
+| `days_on_market` | `MEDIAN_DOM` | `MEDIAN DAYS ON MARKET (DAYS)` | housing_market, property_types |
+| `sale_to_list_ratio` | `AVG_SALE_TO_LIST` | `AVERAGE SALE TO LIST RATIO (%)` ÷ 100 | housing_market, property_types |
+| `pct_sold_above_list` | `SOLD_ABOVE_LIST` | `SHARE SOLD ABOVE LIST (%)` ÷ 100 | housing_market, property_types |
+| `pct_price_drops` | `PRICE_DROPS` | `PERCENT ACTIVE WITH PRICE DROPS (%)` ÷ 100 | price_drops |
 
 ### Gotchas
 
-- File is large (~7M rows nationally). Filter by `state_code IN ('DC', 'MD', 'VA')` immediately on parse to keep memory bounded.
-- Multiple `property_type` rows per (region, period) — "All Residential", "Single Family Residential", "Condo/Co-op", "Townhouse". Keep all but tag clearly.
-- `period_duration` is in days. Weekly = 7, monthly = 30. We typically want weekly + monthly separately.
-- Some columns are formatted as percentages without `%` sign (e.g., `0.027` = 2.7%). Document and normalize.
-- Redfin can revise prior-week numbers — ingester should overwrite, not append.
+- Files are large (~875 MB total). Stream through `encoding/csv` and filter on the `REGION NAME` suffix (`, DC` / `, MD` / `, VA`) before anything else; there is no `STATE_CODE` column.
+- Columns are selected by header name; each metric also has `MOM`/`YOY` sibling columns that must not be picked up.
+- `(%)` columns are percents (`98.46`); legacy files used fractions (`0.9846`). The ingester divides by 100 so downstream scale is unchanged.
+- Redfin's methodology "Legacy Column Reference" maps `sold_above_list` → `Share Sold Above Original List (%)` and `price_drops` → `Price Drops`. We deviate on both: `SHARE SOLD ABOVE LIST (%)` tracks the legacy values (sum of abs error over 20 DMV counties, May 2026: 0.29 vs 0.52 for the original-list column), and the current `PRICE DROPS` column is a count, not a share.
+- `housing_market` has no property-type breakdown; `property_types` has no "All Residential" row. All-residential series come from `housing_market`; `single_family` / `condo` / `townhouse` / `multi_family` from `property_types` (label is now `Multi-Family (2-4 Units)`, plural).
+- `price_drops` has no property-type breakdown, so `pct_price_drops` is only emitted for `all_residential`.
+- Independent cities drop the "city" suffix (`Alexandria, VA`, `Falls Church, VA`, `Manassas Park, VA`); Baltimore city ships as `Baltimore City County, MD` and Fairfax city as `Fairfax City County, VA` (not currently matched).
+- Redfin revises history on every publish — ingester overwrites, never appends.
 - Cite Redfin and link back; required by their data license.
 
 ---

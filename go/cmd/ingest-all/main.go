@@ -52,12 +52,22 @@ func main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer cancel()
 
-	os.Exit(run(ctx, logger, buildSources(cfg)))
+	sources, err := buildSources(cfg)
+	if err != nil {
+		logger.Error("source setup failed", "err", err)
+		os.Exit(1)
+	}
+	os.Exit(run(ctx, logger, sources))
 }
 
-func buildSources(cfg config) []ingest.DataSource {
+func buildSources(cfg config) ([]ingest.DataSource, error) {
 	apiClient := httpclient.New(httpclient.Options{Timeout: 60 * time.Second, MaxRetries: 3})
 	bigClient := httpclient.New(httpclient.Options{Timeout: 300 * time.Second, MaxRetries: 3})
+
+	redfinSrc, err := redfin.New(bigClient)
+	if err != nil {
+		return nil, err
+	}
 
 	return []ingest.DataSource{
 		fred.New(fred.Config{APIKey: cfg.FREDAPIKey}, apiClient),
@@ -65,8 +75,8 @@ func buildSources(cfg config) []ingest.DataSource {
 		bls.New(bls.Config{APIKey: cfg.BLSAPIKey}, apiClient),
 		qcew.New(apiClient),
 		zillow.New(httpclient.New(httpclient.Options{Timeout: 120 * time.Second, MaxRetries: 3})),
-		redfin.New(bigClient),
-	}
+		redfinSrc,
+	}, nil
 }
 
 // run orchestrates the six DataSources concurrently. Errors from individual

@@ -16,6 +16,9 @@ cutover log.
   - `FRED_API_KEY` — free at https://fred.stlouisfed.org/docs/api/api_key.html
   - `CENSUS_API_KEY` — free at https://api.census.gov/data/key_signup.html
   - `BLS_API_KEY` — free at https://data.bls.gov/registrationEngine/
+- **Optional** `REDFIN_BASE_URL` — overrides the Redfin `redfin_data_center/`
+  prefix (absolute http(s) URL; trailing `/` added if missing). Unset uses
+  the default in `internal/ingest/redfin`.
 
 Commands in `go/cmd/*/main.go` load the `.env` file at repo root via
 `godotenv.Load("../.env", ".env")`, so running from the `go/` directory
@@ -102,11 +105,12 @@ when comparing two transform runs without clobbering committed data.
   null, and number-or-string-encoded numerics in one type.
 - **Retry-After honored**: `internal/http` parses both numeric seconds
   and HTTP-date forms; non-retryable 4xx (except 408/429) fail fast.
-- **Redfin streams** through `gzip.NewReader` → `bufio.Scanner` (1 MB
-  initial, 32 MB max buffer). Hot-path filtering avoids allocating
-  per-field slices until a row clears the DMV state-code + duration +
-  region-type + property-type gates. Peak RSS on the real ~226 MB
-  download is ~200 MB.
+- **Redfin streams** three plain CSVs from `redfin_data_center/`
+  (housing_market, property_types, price_drops; ~875 MB downloaded per
+  run) through `encoding/csv` with `ReuseRecord`, never buffering a file.
+  Rows are dropped on the `REGION NAME` state suffix before any other
+  work. Each file is retried up to 3× on mid-stream body failures. Peak
+  RSS on two live runs (2026-12-20) was 217 MB and 232 MB.
 - **Cross-language FP parity**: `internal/transform/affordability.go`
   uses `math.Exp(n*math.Log(1+r))` instead of `math.Pow(1+r, n)` to match
   V8's `Math.pow` algorithm in the last ULP (Go's `math.Pow` takes a
