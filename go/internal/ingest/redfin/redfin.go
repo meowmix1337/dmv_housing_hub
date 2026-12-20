@@ -1,15 +1,24 @@
-// Package redfin ports scripts/ingest/redfin.ts. Streams the Redfin county
-// market tracker (~32MB gzipped) through gzip.NewReader + bufio.Scanner,
-// filtering DMV state_code rows on the fly to stay under the 256MB RSS cap.
+// Package redfin ingests Redfin Data Center county-level monthly CSVs from
+// the redfin_data_center/ S3 prefix. Three files are streamed through
+// encoding/csv (hundreds of MB each, never buffered whole) and filtered to
+// DMV counties on the fly:
+//
+//   - housing_market/monthly/all_counties.csv — all-residential aggregate
+//   - property_types/monthly/all_counties.csv — per-property-type breakdown
+//   - price_drops/monthly/all_counties.csv    — price-drop share (all residential)
+//
+// Columns are resolved by header name. Percent columns ("(%)") are divided
+// by 100 so downstream values keep the legacy fraction scale (0.985, not 98.5).
 package redfin
 
 import (
-	"bufio"
-	"compress/gzip"
 	"context"
+	"encoding/csv"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -20,39 +29,64 @@ import (
 	"github.com/meowmix1337/dmv_housing_hub/go/internal/types"
 )
 
-const defaultURL = "https://redfin-public-data.s3.us-west-2.amazonaws.com/redfin_market_tracker/county_market_tracker.tsv000.gz"
+const defaultBaseURL = "https://redfin-public-data.s3.us-west-2.amazonaws.com/redfin_data_center/"
 
-var dmvStateCodes = map[string]struct{}{"DC": {}, "MD": {}, "VA": {}}
+const allResidentialSlug = "all_residential"
 
 type columnSpec struct {
+	name   string // CSV header, exact
 	metric types.MetricId
 	unit   types.Unit
+	// pct marks a "(%)" column: value/100 restores the legacy fraction scale.
+	pct bool
 }
 
-var columnMap = []struct {
-	name string
-	spec columnSpec
-}{
-	{"MEDIAN_SALE_PRICE", columnSpec{types.MetricMedianSalePrice, types.UnitUSD}},
-	{"MEDIAN_LIST_PRICE", columnSpec{types.MetricMedianListPrice, types.UnitUSD}},
-	{"MEDIAN_PPSF", columnSpec{types.MetricMedianPricePerSqft, types.UnitUSDPerSqft}},
-	{"HOMES_SOLD", columnSpec{types.MetricHomesSold, types.UnitCount}},
-	{"NEW_LISTINGS", columnSpec{types.MetricNewListings, types.UnitCount}},
-	{"INVENTORY", columnSpec{types.MetricActiveListings, types.UnitCount}},
-	{"MONTHS_OF_SUPPLY", columnSpec{types.MetricMonthsSupply, types.UnitMonths}},
-	{"MEDIAN_DOM", columnSpec{types.MetricDaysOnMarket, types.UnitDays}},
-	{"AVG_SALE_TO_LIST", columnSpec{types.MetricSaleToListRatio, types.UnitRatio}},
-	{"SOLD_ABOVE_LIST", columnSpec{types.MetricPctSoldAboveList, types.UnitPercent}},
-	{"PRICE_DROPS", columnSpec{types.MetricPctPriceDrops, types.UnitPercent}},
+// File describes one Redfin CSV and the metric columns taken from it.
+type File struct {
+	Path string
+	// PropertyTyped files carry a "PROPERTY TYPE" column mapped through
+	// propertyTypeSlugs; otherwise every row is all-residential.
+	PropertyTyped bool
+	Columns       []columnSpec
+}
+
+// marketColumns is shared by housing_market and property_types, which have
+// identical metric headers. Legacy column → new column per Redfin's
+// methodology "Legacy Column Reference", except SOLD_ABOVE_LIST: the table
+// maps it to "SHARE SOLD ABOVE ORIGINAL LIST (%)", but "SHARE SOLD ABOVE
+// LIST (%)" matches the previously ingested values far more closely.
+var marketColumns = []columnSpec{
+	{"MEDIAN SALE PRICE NSA ($)", types.MetricMedianSalePrice, types.UnitUSD, false},                  // MEDIAN_SALE_PRICE
+	{"MEDIAN NEW LISTING PRICE ($)", types.MetricMedianListPrice, types.UnitUSD, false},               // MEDIAN_LIST_PRICE
+	{"MEDIAN SALE PRICE PER SQ.FT. ($)", types.MetricMedianPricePerSqft, types.UnitUSDPerSqft, false}, // MEDIAN_PPSF
+	{"HOMES SOLD", types.MetricHomesSold, types.UnitCount, false},                                     // HOMES_SOLD
+	{"NEW LISTINGS", types.MetricNewListings, types.UnitCount, false},                                 // NEW_LISTINGS
+	{"INVENTORY", types.MetricActiveListings, types.UnitCount, false},                                 // INVENTORY
+	{"MONTHS OF SUPPLY", types.MetricMonthsSupply, types.UnitMonths, false},                           // MONTHS_OF_SUPPLY
+	{"MEDIAN DAYS ON MARKET (DAYS)", types.MetricDaysOnMarket, types.UnitDays, false},                 // MEDIAN_DOM
+	{"AVERAGE SALE TO LIST RATIO (%)", types.MetricSaleToListRatio, types.UnitRatio, true},            // AVG_SALE_TO_LIST
+	{"SHARE SOLD ABOVE LIST (%)", types.MetricPctSoldAboveList, types.UnitPercent, true},              // SOLD_ABOVE_LIST
+}
+
+// Files lists the CSVs Fetch downloads, in emission order.
+var Files = []File{
+	{Path: "housing_market/monthly/all_counties.csv", Columns: marketColumns},
+	{Path: "property_types/monthly/all_counties.csv", PropertyTyped: true, Columns: marketColumns},
+	{Path: "price_drops/monthly/all_counties.csv", Columns: []columnSpec{
+		// Legacy PRICE_DROPS was the share of active listings with a drop;
+		// the new "PRICE DROPS" column is a count.
+		{"PERCENT ACTIVE WITH PRICE DROPS (%)", types.MetricPctPriceDrops, types.UnitPercent, true},
+	}},
 }
 
 var propertyTypeSlugs = map[string]string{
-	"All Residential":           "all_residential",
 	"Single Family Residential": "single_family",
 	"Condo/Co-op":               "condo",
 	"Townhouse":                 "townhouse",
-	"Multi-Family (2-4 Unit)":   "multi_family",
+	"Multi-Family (2-4 Units)":  "multi_family",
 }
+
+var dmvStateCodes = map[string]struct{}{"DC": {}, "MD": {}, "VA": {}}
 
 // BuildFipsIndex keys lookups by "STATE_CODE:lowercase-county-name" to avoid
 // VA/MD collisions on shared names (Montgomery, Frederick). Also adds the
@@ -86,17 +120,17 @@ func jurisdictionToStateCode(stateFips string) string {
 }
 
 type Source struct {
-	client *httpclient.Client
-	logger *slog.Logger
-	url    string // override for tests
+	client  *httpclient.Client
+	logger  *slog.Logger
+	baseURL string // override for tests
 }
 
 func New(client *httpclient.Client) *Source {
-	return &Source{client: client, logger: pkglog.Default(), url: defaultURL}
+	return &Source{client: client, logger: pkglog.Default(), baseURL: defaultBaseURL}
 }
 
-// SetURL overrides the download URL (tests).
-func (s *Source) SetURL(u string) { s.url = u }
+// SetBaseURL overrides the redfin_data_center/ prefix (tests). Must end in "/".
+func (s *Source) SetBaseURL(u string) { s.baseURL = u }
 
 func (s *Source) Name() string           { return "redfin" }
 func (s *Source) Cadence() types.Cadence { return types.CadenceWeekly }
@@ -110,150 +144,163 @@ func (s *Source) SetLogger(l *slog.Logger) {
 }
 
 func (s *Source) Fetch(ctx context.Context) ([]types.Observation, error) {
-	s.logger.Info("redfin: fetching county market tracker", "url", s.url)
+	fipsIndex := BuildFipsIndex()
+	var out []types.Observation
+	for _, f := range Files {
+		obs, err := s.fetchFile(ctx, f, fipsIndex)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, obs...)
+	}
+	s.logger.Info("redfin: pipeline complete", "observations", len(out))
+	return out, nil
+}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.url, nil)
+func (s *Source) fetchFile(ctx context.Context, f File, fipsIndex map[string]string) ([]types.Observation, error) {
+	url := s.baseURL + f.Path
+	s.logger.Info("redfin: fetching", "url", url)
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return nil, fmt.Errorf("new redfin request: %w", err)
+		return nil, fmt.Errorf("new redfin request %s: %w", f.Path, err)
 	}
 	resp, err := s.client.Do(ctx, req)
 	if err != nil {
-		return nil, fmt.Errorf("redfin download: %w", err)
+		return nil, fmt.Errorf("redfin download %s: %w", f.Path, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	gz, err := gzip.NewReader(resp.Body)
+	obs, err := ParseStream(resp.Body, f, fipsIndex, s.logger)
 	if err != nil {
-		return nil, fmt.Errorf("redfin gzip: %w", err)
+		return nil, fmt.Errorf("redfin %s: %w", f.Path, err)
 	}
-	defer func() { _ = gz.Close() }()
-
-	return ParseStream(gz, BuildFipsIndex(), s.logger)
+	return obs, nil
 }
 
-// ParseStream reads an unzipped TSV from r, filters DMV rows, and emits
-// one observation per non-empty COLUMN_MAP cell. The first line is the
-// header. Exported for unit tests so they don't need HTTP+gzip plumbing.
-func ParseStream(r io.Reader, fipsIndex map[string]string, logger *slog.Logger) ([]types.Observation, error) {
+// ParseStream reads one Redfin Data Center CSV from r, keeps monthly county
+// rows for DMV counties, and emits one observation per non-NA mapped cell.
+// Exported for unit tests so they don't need HTTP plumbing.
+func ParseStream(r io.Reader, f File, fipsIndex map[string]string, logger *slog.Logger) ([]types.Observation, error) {
 	if logger == nil {
 		logger = pkglog.Default()
 	}
-	scanner := bufio.NewScanner(r)
-	scanner.Buffer(make([]byte, 1<<20), 32<<20)
+	cr := csv.NewReader(r)
+	cr.ReuseRecord = true
 
-	if !scanner.Scan() {
-		if err := scanner.Err(); err != nil {
-			return nil, fmt.Errorf("redfin scan header: %w", err)
+	header, err := cr.Read()
+	if err != nil {
+		if errors.Is(err, io.EOF) {
+			return nil, fmt.Errorf("empty stream")
 		}
-		return nil, fmt.Errorf("redfin: empty stream")
+		return nil, fmt.Errorf("read header: %w", err)
 	}
-	header := strings.Split(scanner.Text(), "\t")
 	idx := make(map[string]int, len(header))
 	for i, h := range header {
-		idx[unquote(h)] = i
+		idx[strings.TrimSpace(strings.TrimPrefix(h, "\uFEFF"))] = i
 	}
-
-	// Resolve required column indices once.
 	mustCol := func(name string) (int, error) {
 		i, ok := idx[name]
 		if !ok {
-			return -1, fmt.Errorf("redfin: missing required column %q", name)
+			return -1, fmt.Errorf("missing required column %q", name)
 		}
 		return i, nil
 	}
-	colPeriodDuration, err := mustCol("PERIOD_DURATION")
+	colFrequency, err := mustCol("FREQUENCY")
 	if err != nil {
 		return nil, err
 	}
-	colRegionType, err := mustCol("REGION_TYPE")
+	colPeriodEnd, err := mustCol("PERIOD END")
 	if err != nil {
 		return nil, err
 	}
-	colStateCode, err := mustCol("STATE_CODE")
+	colRegionType, err := mustCol("REGION TYPE")
 	if err != nil {
 		return nil, err
 	}
-	colRegion, err := mustCol("REGION")
+	colRegion, err := mustCol("REGION NAME")
 	if err != nil {
 		return nil, err
 	}
-	colPropertyType, err := mustCol("PROPERTY_TYPE")
-	if err != nil {
-		return nil, err
-	}
-	colPeriodEnd, err := mustCol("PERIOD_END")
-	if err != nil {
-		return nil, err
+	colPropertyType := -1
+	if f.PropertyTyped {
+		if colPropertyType, err = mustCol("PROPERTY TYPE"); err != nil {
+			return nil, err
+		}
 	}
 
 	type metricCol struct {
 		col  int
 		spec columnSpec
 	}
-	metricCols := make([]metricCol, 0, len(columnMap))
-	for _, cm := range columnMap {
-		if i, ok := idx[cm.name]; ok {
-			metricCols = append(metricCols, metricCol{col: i, spec: cm.spec})
+	metricCols := make([]metricCol, 0, len(f.Columns))
+	for _, cs := range f.Columns {
+		i, ok := idx[cs.name]
+		if !ok {
+			logger.Warn("redfin: metric column missing; skipped", "file", f.Path, "column", cs.name)
+			continue
 		}
+		metricCols = append(metricCols, metricCol{col: i, spec: cs})
 	}
 
-	out := make([]types.Observation, 0, 1<<16)
+	out := make([]types.Observation, 0, 1<<14)
 	rowsRead := 0
+	unparseable := 0
 	unrecognized := map[string]int{}
 
-	for scanner.Scan() {
-		line := scanner.Text()
+	for {
+		rec, err := cr.Read()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, fmt.Errorf("read row %d: %w", rowsRead+1, err)
+		}
 		rowsRead++
 
-		// Cheap pre-checks before any allocation: locate STATE_CODE field.
-		// String fields in this TSV are double-quoted; numeric fields are not.
-		// unquote handles both.
-		stateCode := unquote(fieldAt(line, colStateCode))
+		// Region names end in ", XX"; cheapest filter, so check it first.
+		region := rec[colRegion]
+		if len(region) < 4 || region[len(region)-4:len(region)-2] != ", " {
+			continue
+		}
+		stateCode := region[len(region)-2:]
 		if _, ok := dmvStateCodes[stateCode]; !ok {
 			continue
 		}
-		if unquote(fieldAt(line, colPeriodDuration)) != "30" {
+		if rec[colRegionType] != "County" || rec[colFrequency] != "Monthly" {
 			continue
 		}
-		if unquote(fieldAt(line, colRegionType)) != "county" {
-			continue
-		}
-		propertyType := unquote(fieldAt(line, colPropertyType))
-		slug, ok := propertyTypeSlugs[propertyType]
+		fips, ok := fipsIndex[stateCode+":"+strings.ToLower(region[:len(region)-4])]
 		if !ok {
-			unrecognized[propertyType]++
+			logger.Debug("redfin: county not in DMV area; skipping", "region", region)
 			continue
 		}
-		periodEnd := unquote(fieldAt(line, colPeriodEnd))
+		slug := allResidentialSlug
+		if f.PropertyTyped {
+			pt := rec[colPropertyType]
+			if slug, ok = propertyTypeSlugs[pt]; !ok {
+				unrecognized[pt]++
+				continue
+			}
+		}
+		periodEnd := rec[colPeriodEnd]
 		if periodEnd == "" {
 			continue
 		}
-		region := unquote(fieldAt(line, colRegion))
-		suffix := ", " + stateCode
-		countyName := region
-		if strings.HasSuffix(region, suffix) {
-			countyName = region[:len(region)-len(suffix)]
-		}
-		fips, ok := fipsIndex[stateCode+":"+strings.ToLower(countyName)]
-		if !ok {
-			logger.Debug("redfin: county not in DMV area; skipping", "region", region, "state_code", stateCode)
-			continue
-		}
 
-		// At this point allocate the field slice once.
-		fields := strings.Split(line, "\t")
 		series := "redfin:county:" + slug
 		for _, mc := range metricCols {
-			if mc.col >= len(fields) {
-				continue
-			}
-			raw := strings.TrimSpace(unquote(fields[mc.col]))
-			if raw == "" {
+			raw := strings.TrimSpace(rec[mc.col])
+			if raw == "" || raw == "NA" {
 				continue
 			}
 			val, err := strconv.ParseFloat(raw, 64)
 			if err != nil {
+				unparseable++
 				continue
+			}
+			if mc.spec.pct {
+				val = pctToFraction(val)
 			}
 			out = append(out, types.Observation{
 				Source:     "redfin",
@@ -266,45 +313,19 @@ func ParseStream(r io.Reader, fipsIndex map[string]string, logger *slog.Logger) 
 			})
 		}
 	}
-	if err := scanner.Err(); err != nil {
-		return nil, fmt.Errorf("redfin scan: %w", err)
-	}
 	for pt, n := range unrecognized {
-		logger.Warn("redfin: unrecognized property type; skipped", "property_type", pt, "count", n)
+		logger.Warn("redfin: unrecognized property type; skipped", "file", f.Path, "property_type", pt, "count", n)
 	}
-	logger.Info("redfin: pipeline complete", "rows_read", rowsRead, "observations", len(out))
+	if unparseable > 0 {
+		logger.Warn("redfin: unparseable numeric cells; skipped", "file", f.Path, "count", unparseable)
+	}
+	logger.Info("redfin: file parsed", "file", f.Path, "rows_read", rowsRead, "observations", len(out))
 	return out, nil
 }
 
-// unquote strips a single pair of surrounding double-quotes if present.
-// Redfin's TSV double-quotes string fields and leaves numeric fields bare;
-// the dump has no escaped quotes inside, so we can rely on the simple form.
-func unquote(s string) string {
-	if len(s) >= 2 && s[0] == '"' && s[len(s)-1] == '"' {
-		return s[1 : len(s)-1]
-	}
-	return s
-}
-
-// fieldAt returns the n-th tab-separated field of line without allocating
-// a full slice. Used to filter rows cheaply before deciding to keep them.
-func fieldAt(line string, n int) string {
-	if n < 0 {
-		return ""
-	}
-	start := 0
-	idx := 0
-	for i := 0; i < len(line); i++ {
-		if line[i] == '\t' {
-			if idx == n {
-				return line[start:i]
-			}
-			idx++
-			start = i + 1
-		}
-	}
-	if idx == n {
-		return line[start:]
-	}
-	return ""
+// pctToFraction converts 98.46 → 0.9846. Rounding to 1e-8 yields the double
+// nearest the decimal result, so JSON prints 0.9846 rather than 0.9846000000000001;
+// inputs carry at most 2 decimals, so no precision is lost.
+func pctToFraction(v float64) float64 {
+	return math.Round(v*1e6) / 1e8
 }
