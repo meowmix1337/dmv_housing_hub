@@ -128,27 +128,26 @@ curl -sS "$URL" | awk -F, 'NR==1{next}
 #### Redfin — active listings, median sale price, days on market
 
 ```bash
-URL="https://redfin-public-data.s3.us-west-2.amazonaws.com/redfin_market_tracker/county_market_tracker.tsv000.gz"
+URL="https://redfin-public-data.s3.us-west-2.amazonaws.com/redfin_data_center/housing_market/monthly/all_counties.csv"
 
-# Latest snapshot — pick the right PERIOD_END (e.g. 2026-03-31 for a March monthly)
-curl -sS "$URL" | gunzip | awk -F'\t' '
-  NR==1{next}
-  $3=="30" && $4=="\"county\"" && $12=="\"All Residential\"" &&
-  ($8=="\"District of Columbia, DC\"" || $8=="\"Montgomery County, MD\"" ||
-   $8=="\"Fairfax County, VA\"" || $8=="\"Falls Church, VA\"") &&
-  $2=="\"2026-03-31\"" {
-    print $8, "| inv=" $35, "| msp=" $14, "| dom=" $41
-  }'
+# Latest snapshot — pick the right PERIOD END (e.g. 2026-03-31 for a March monthly)
+curl -sS "$URL" | python3 -c '
+import csv, sys
+want = {"District of Columbia, DC", "Montgomery County, MD", "Fairfax County, VA", "Falls Church, VA"}
+for r in csv.DictReader(sys.stdin):
+    if r["REGION NAME"] in want and r["PERIOD END"] == "2026-03-31":
+        print(r["REGION NAME"], "| inv=" + r["INVENTORY"], "| msp=" + r["MEDIAN SALE PRICE NSA ($)"], "| dom=" + r["MEDIAN DAYS ON MARKET (DAYS)"])
+'
 ```
 
 **Tolerance**: ±1 for inventory (see variance note below); exact dollars for median sale price; exact for DOM.
 **Gotchas**:
-- TSV is gzipped (~600MB+ download time). Stream-and-filter; don't save to disk.
-- Quoting is **mixed**: `PERIOD_END` is quoted (`"2026-03-31"`), but `PERIOD_DURATION` is not (`30`). Your awk filters must match the actual quoting per column.
-- Falls Church city is published as `"Falls Church, VA"` (no "city" suffix). The ingester handles this via a Redfin alias in `scripts/ingest/redfin.ts`.
-- **Known variance — not a bug**: in-repo `current.activeListings` is the sum of per-property-type rows (SFH + condo + townhouse + multi-family), not Redfin's `All Residential` aggregate. The two typically differ by 0–5 units per county per month. If the diff is larger, it's worth investigating.
-
-Column indexes for reference: `2=PERIOD_END, 3=PERIOD_DURATION, 4=REGION_TYPE, 8=REGION, 12=PROPERTY_TYPE, 14=MEDIAN_SALE_PRICE, 35=INVENTORY, 41=MEDIAN_DOM`.
+- Plain CSV (~227 MB, not gzipped). Stream-and-filter; don't save to disk. Every cell is quoted and `METRO` values contain commas, so use a real CSV parser, not `awk -F,`.
+- Missing values are `NA`. All rows are monthly county rows; there is no `STATE_CODE` column, so match on `REGION NAME`.
+- Falls Church city is published as `"Falls Church, VA"` (no "city" suffix). The ingester (`go/internal/ingest/redfin/redfin.go`) strips " city" from DMV names when building its lookup.
+- Percent columns (`AVERAGE SALE TO LIST RATIO (%)`, `SHARE SOLD ABOVE LIST (%)`) are percents upstream (`98.46`) but fractions in-repo (`0.9846`).
+- Property-type rows (used for the active-listings breakdown) live in `redfin_data_center/property_types/monthly/all_counties.csv` (~561 MB, `PROPERTY TYPE` column); price-drop share in `redfin_data_center/price_drops/monthly/all_counties.csv`.
+- **Known variance — not a bug**: in-repo `current.activeListings` is the sum of per-property-type rows (SFH + condo + townhouse + multi-family) from the property_types file, not the all-residential `INVENTORY` above. The two typically differ by 0–5 units per county per month. If the diff is larger, it's worth investigating.
 
 #### Census ACS — median household income
 
