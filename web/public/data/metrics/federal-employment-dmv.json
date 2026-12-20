@@ -4,7 +4,7 @@
   "unit": "count",
   "cadence": "quarterly",
   "source": "qcew",
-  "lastUpdated": "2026-10-05T21:19:33.489Z",
+  "lastUpdated": "2026-12-20T14:38:58.040Z",
   "aggregation": "in-repo county sum",
   "contributingFips": [
     "11001",
@@ -55,9 +55,9 @@
     ],
     "missing": []
   },
-  "total": 348538,
-  "totalYoY": -0.1451493434187355,
-  "asOf": "2026-03-01",
+  "total": 350947,
+  "totalYoY": -0.12007852792730901,
+  "asOf": "2026-06-01",
   "points": [
     {
       "date": "2015-03-01",
@@ -237,7 +237,11 @@
     },
     {
       "date": "2026-03-01",
-      "value": 348538
+      "value": 348832
+    },
+    {
+      "date": "2026-06-01",
+      "value": 350947
     }
   ]
 }
