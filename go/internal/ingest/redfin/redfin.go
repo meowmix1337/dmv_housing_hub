@@ -12,6 +12,8 @@
 package redfin
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"encoding/csv"
 	"errors"
@@ -22,6 +24,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/meowmix1337/dmv_housing_hub/go/internal/counties"
 	httpclient "github.com/meowmix1337/dmv_housing_hub/go/internal/http"
@@ -119,14 +122,29 @@ func jurisdictionToStateCode(stateFips string) string {
 	return ""
 }
 
+// fileAttempts bounds downloads of one file. httpclient.Client.Do retries
+// only until response headers arrive; a body that fails mid-stream (reset,
+// timeout, truncation) surfaces here, and with ~875 MB read per run that
+// is worth a restart of the affected file.
+const fileAttempts = 3
+
+const defaultRetryDelay = 5 * time.Second
+
+// errMalformed marks deterministic content errors that a re-download
+// cannot fix.
+var errMalformed = errors.New("malformed redfin csv")
+
+var utf8BOM = []byte{0xEF, 0xBB, 0xBF}
+
 type Source struct {
-	client  *httpclient.Client
-	logger  *slog.Logger
-	baseURL string // override for tests
+	client     *httpclient.Client
+	logger     *slog.Logger
+	baseURL    string        // override for tests
+	retryDelay time.Duration // base backoff between file attempts; tests shrink it
 }
 
 func New(client *httpclient.Client) *Source {
-	return &Source{client: client, logger: pkglog.Default(), baseURL: defaultBaseURL}
+	return &Source{client: client, logger: pkglog.Default(), baseURL: defaultBaseURL, retryDelay: defaultRetryDelay}
 }
 
 // SetBaseURL overrides the redfin_data_center/ prefix (tests). Must end in "/".
@@ -157,7 +175,46 @@ func (s *Source) Fetch(ctx context.Context) ([]types.Observation, error) {
 	return out, nil
 }
 
+// fetchFile downloads and parses one file, restarting it from scratch (and
+// discarding partial observations) on transient failures.
 func (s *Source) fetchFile(ctx context.Context, f File, fipsIndex map[string]string) ([]types.Observation, error) {
+	for attempt := 1; ; attempt++ {
+		obs, err := s.fetchFileOnce(ctx, f, fipsIndex)
+		if err == nil {
+			return obs, nil
+		}
+		if attempt == fileAttempts || !retryable(ctx, err) {
+			return nil, err
+		}
+		delay := s.retryDelay * time.Duration(attempt)
+		s.logger.Warn("redfin: file attempt failed; retrying",
+			"file", f.Path, "attempt", attempt, "max_attempts", fileAttempts, "delay", delay, "err", err)
+		t := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return nil, fmt.Errorf("redfin %s: %w", f.Path, ctx.Err())
+		case <-t.C:
+		}
+	}
+}
+
+// retryable reports whether a fetchFileOnce error may clear on a fresh
+// download: not an HTTP status the client already gave up on, not a
+// content/schema error, and not a cancelled context.
+func retryable(ctx context.Context, err error) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	var he *httpclient.HTTPError
+	if errors.As(err, &he) || errors.Is(err, errMalformed) {
+		return false
+	}
+	var pe *csv.ParseError
+	return !errors.As(err, &pe)
+}
+
+func (s *Source) fetchFileOnce(ctx context.Context, f File, fipsIndex map[string]string) ([]types.Observation, error) {
 	url := s.baseURL + f.Path
 	s.logger.Info("redfin: fetching", "url", url)
 
@@ -185,7 +242,7 @@ func ParseStream(r io.Reader, f File, fipsIndex map[string]string, logger *slog.
 	if logger == nil {
 		logger = pkglog.Default()
 	}
-	cr := csv.NewReader(r)
+	cr := csv.NewReader(stripBOM(r))
 	cr.ReuseRecord = true
 
 	header, err := cr.Read()
@@ -197,12 +254,12 @@ func ParseStream(r io.Reader, f File, fipsIndex map[string]string, logger *slog.
 	}
 	idx := make(map[string]int, len(header))
 	for i, h := range header {
-		idx[strings.TrimSpace(strings.TrimPrefix(h, "\uFEFF"))] = i
+		idx[strings.TrimSpace(h)] = i
 	}
 	mustCol := func(name string) (int, error) {
 		i, ok := idx[name]
 		if !ok {
-			return -1, fmt.Errorf("missing required column %q", name)
+			return -1, fmt.Errorf("%w: missing required column %q", errMalformed, name)
 		}
 		return i, nil
 	}
@@ -321,6 +378,17 @@ func ParseStream(r io.Reader, f File, fipsIndex map[string]string, logger *slog.
 	}
 	logger.Info("redfin: file parsed", "file", f.Path, "rows_read", rowsRead, "observations", len(out))
 	return out, nil
+}
+
+// stripBOM drops a leading UTF-8 byte-order mark. encoding/csv would read
+// `\uFEFF"LAST UPDATED"` as a bare quote in an unquoted field and fail on
+// the header, so it must go before the csv.Reader sees the stream.
+func stripBOM(r io.Reader) io.Reader {
+	br := bufio.NewReader(r)
+	if b, err := br.Peek(len(utf8BOM)); err == nil && bytes.Equal(b, utf8BOM) {
+		_, _ = br.Discard(len(utf8BOM))
+	}
+	return br
 }
 
 // pctToFraction converts 98.46 → 0.9846. Rounding to 1e-8 yields the double

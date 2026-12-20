@@ -103,7 +103,7 @@ Data fetching goes through `web/src/api.ts` (typed wrappers), consumed via React
 - **FRED**: missing values arrive as `"."` (string), not null; `value` is always a string — parse to number
 - **Zillow**: wide format (one column per month) — transpose to long form; no FIPS in file, resolve via county name lookup
 - **BLS**: period codes `M01`–`M12`; filter out `M13` (annual average); up to 50 series per POST
-- **Redfin**: large TSV (~7M rows national) — filter by `state_code IN ('DC','MD','VA')` immediately on parse
+- **Redfin**: three national county CSVs under `redfin_data_center/` (~875 MB total, ~2.4M rows) — stream with `encoding/csv`, filter on the `REGION NAME` suffix (`, DC`/`, MD`/`, VA`; no state-code column) immediately; `(%)` columns are percents, divide by 100
 
 ## Architectural constraints (do not violate)
 

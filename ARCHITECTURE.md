@@ -37,8 +37,8 @@ with a contract test that round-trips a real county JSON to catch drift.
 is the most common source of bugs in a dashboard like this. The hand-
 mirror + contract test catches schema drift just as well as compile-time
 sharing did, without forcing both sides onto the same language. Go
-brings tighter memory bounds (Redfin streams through gzip + scanner
-under 200 MB RSS where the Node pipeline was less predictable) and a
+brings tighter memory bounds (Redfin streams ~875 MB of CSV through
+`encoding/csv` at under 240 MB peak RSS where the Node pipeline was less predictable) and a
 clearer concurrency story for the parallel QCEW fetches. The frontend
 keeps TypeScript because that's where its leverage is.
 

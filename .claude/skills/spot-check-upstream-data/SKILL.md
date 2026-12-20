@@ -147,7 +147,7 @@ for r in csv.DictReader(sys.stdin):
 - Falls Church city is published as `"Falls Church, VA"` (no "city" suffix). The ingester (`go/internal/ingest/redfin/redfin.go`) strips " city" from DMV names when building its lookup.
 - Percent columns (`AVERAGE SALE TO LIST RATIO (%)`, `SHARE SOLD ABOVE LIST (%)`) are percents upstream (`98.46`) but fractions in-repo (`0.9846`).
 - Property-type rows (used for the active-listings breakdown) live in `redfin_data_center/property_types/monthly/all_counties.csv` (~561 MB, `PROPERTY TYPE` column); price-drop share in `redfin_data_center/price_drops/monthly/all_counties.csv`.
-- **Known variance — not a bug**: in-repo `current.activeListings` is the sum of per-property-type rows (SFH + condo + townhouse + multi-family) from the property_types file, not the all-residential `INVENTORY` above. The two typically differ by 0–5 units per county per month. If the diff is larger, it's worth investigating.
+- **Known variance — not a bug**: in-repo `current.activeListings` is the sum of per-property-type rows (SFH + condo + townhouse + multi-family) from the property_types file, not the all-residential `INVENTORY` above. For settled months the two differ by 0–1 units per county (2026-06 through 2026-10, all 20 counties), but the newest month can differ by more than 10 (2026-11: Baltimore City 3150 vs 3164, DC 2998 vs 2987). Investigate a gap over ~15 units, or over 5 units in any month other than the newest.
 
 #### Census ACS — median household income
 

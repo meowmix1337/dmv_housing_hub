@@ -188,7 +188,7 @@ URLs are documented at https://www.zillow.com/research/data/ but Zillow notes pa
 
 - **Base URL**: `https://www.redfin.com/news/data-center/`
 - **Auth**: None
-- **Cadence**: monthly county files (refreshed mid-month; `LAST UPDATED` column carries the publish date)
+- **Cadence**: weekly — the ingester reports `CadenceWeekly` (`redfin.go` `Cadence()`, `transform.CadenceFor("redfin")`), which drives manifest freshness. The county files we read hold monthly periods only and were last republished 2026-12-12 (`LAST UPDATED` column carries the publish date).
 - **Format**: plain CSV (not gzipped), every header and string cell double-quoted, missing values `NA`
 
 ### Files we ingest
